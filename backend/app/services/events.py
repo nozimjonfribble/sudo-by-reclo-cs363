@@ -21,18 +21,25 @@ _NOT_FOUND = "Event not found"
 # --- Serialization --------------------------------------------------------------------------
 
 
+# One SQL statement can hold only so many `?` values (32,766 in current SQLite, 999 in old
+# builds), so the id list of a long event list is split into chunks.
+_ACTIVE_COUNT_CHUNK = 500
+
+
 def _active_counts(db: Session, event_ids: Sequence[int]) -> dict[int, int]:
-    if not event_ids:
-        return {}
-    rows = db.execute(
-        select(Registration.event_id, func.count())
-        .where(
-            Registration.event_id.in_(event_ids),
-            Registration.status == RegistrationStatus.ACTIVE,
+    counts: dict[int, int] = {}
+    for start in range(0, len(event_ids), _ACTIVE_COUNT_CHUNK):
+        chunk = event_ids[start : start + _ACTIVE_COUNT_CHUNK]
+        rows = db.execute(
+            select(Registration.event_id, func.count())
+            .where(
+                Registration.event_id.in_(chunk),
+                Registration.status == RegistrationStatus.ACTIVE,
+            )
+            .group_by(Registration.event_id)
         )
-        .group_by(Registration.event_id)
-    )
-    return {event_id: count for event_id, count in rows}
+        counts.update({event_id: count for event_id, count in rows})
+    return counts
 
 
 def active_count(db: Session, event_id: int) -> int:
@@ -125,9 +132,16 @@ def get_owned_event(db: Session, event_id: int, organizer: User, *, lock: bool =
 
 
 def list_public_events(
-    db: Session, q: str | None, category: EventCategory | None
+    db: Session,
+    q: str | None,
+    category: EventCategory | None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[EventRead]:
-    """FR-05: published events that haven't started yet, soonest first."""
+    """FR-05: published events that haven't started yet, soonest first.
+
+    `limit`/`offset` are optional; without them every matching event is returned, as before.
+    """
     stmt = (
         select(Event)
         .options(selectinload(Event.organizer))
@@ -138,6 +152,10 @@ def list_public_events(
         stmt = stmt.where(Event.title.icontains(q, autoescape=True))
     if category is not None:
         stmt = stmt.where(Event.category == category)
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    if offset:
+        stmt = stmt.offset(offset)
     return to_read_list(db, db.scalars(stmt).all())
 
 

@@ -14,9 +14,13 @@ def list_events(
     db: DbSession,
     q: str | None = Query(default=None, max_length=200, description="Title search"),
     category: EventCategory | None = None,
+    limit: int | None = Query(
+        default=None, ge=1, le=100, description="Page size (1-100). Omit to get every event."
+    ),
+    offset: int = Query(default=0, ge=0, description="How many events to skip."),
 ):
     """FR-05: published, upcoming events only, soonest first."""
-    return event_service.list_public_events(db, q, category)
+    return event_service.list_public_events(db, q, category, limit, offset)
 
 
 @router.post("", response_model=EventDetail, status_code=status.HTTP_201_CREATED)
